@@ -54,6 +54,9 @@ impl Encoder<'_> {
             for draw in pass.target.draws() {
                 recorder.draw(draw);
             }
+            if let PassTarget::Context { attachments, .. } = &pass.target {
+                recorder.resolve_whole(&attachments.resolve);
+            }
         }
         stats
     }
@@ -104,6 +107,16 @@ impl DrawRecorder<'_, '_> {
             }
             Geometry::Mesh(mesh) => self.draw_mesh(mesh),
         }
+    }
+
+    /// `resolve_whole` widens the scissor to all of `resolve` before the pass
+    /// ends: wgpu's GL backend resolves the 4-sample colour with a blit that
+    /// the scissor still clips, so a pass whose last draw was clipped would
+    /// resolve only that rectangle (gfx-rs/wgpu#10620). Other backends resolve
+    /// whole whatever the scissor; remove once wgpu's GL backend does too.
+    fn resolve_whole(&mut self, resolve: &wgpu::TextureView) {
+        let size = resolve.texture().size();
+        self.use_scissor(Scissor::whole([size.width, size.height]));
     }
 
     fn use_scissor(&mut self, scissor: Scissor) {
