@@ -2,7 +2,7 @@ use valo_dl::DisplayList;
 use valo_geometry::Color;
 
 use crate::contours::ContourCache;
-use crate::encoder::Encoder;
+use crate::encoder::{resolve_clipped_by_scissor, Encoder};
 use crate::frame::FramePlan;
 use crate::glyphs::GlyphStore;
 use crate::gpu_timer::GpuTimer;
@@ -126,6 +126,9 @@ pub struct RendererCore {
     /// What planning reads and fills each frame.
     caches: Caches,
     timer: GpuTimer,
+    /// Whether the device's resolve of a multisample pass is clipped by the
+    /// pass's last scissor (`encoder::resolve_clipped_by_scissor`).
+    resolve_clipped_by_scissor: bool,
 }
 
 impl RendererCore {
@@ -169,6 +172,7 @@ impl RendererCore {
                 rasters: crate::raster::ListRasterCache::new(),
             },
             timer: GpuTimer::new(&device, &queue),
+            resolve_clipped_by_scissor: resolve_clipped_by_scissor(&device.adapter_info()),
             device,
             queue,
         }
@@ -348,6 +352,7 @@ impl Frame<'_> {
         let encoder = Encoder {
             host: &core.services.host,
             pipelines: &pipelines,
+            resolve_clipped_by_scissor: core.resolve_clipped_by_scissor,
         };
         let encoded = encoder.encode(&mut command_encoder, plan, &core.timer);
         self.stats.draw_calls = encoded.draw_calls;
