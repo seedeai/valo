@@ -5,6 +5,8 @@ use skrifa::metrics::Metrics;
 use skrifa::prelude::Size;
 use skrifa::MetadataProvider;
 
+use crate::face_cache;
+
 /// `FontId` identifies a registered font within a [`FaceSet`] or [`FontCollection`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontId(
@@ -888,8 +890,32 @@ impl Font {
         Self::instance(data, face_index, remote_id, Vec::new())
     }
 
-    /// [`Self::instances_from_data`], with the face's remote id if it has one.
+    /// [`Self::instances_from_data`], with the face's remote id if it has one: the fonts
+    /// already parsed of this face (`face_cache`), else parsed now and kept for the next
+    /// ask.
     fn parse_instances(data: FontData, face_index: u32, remote_id: Option<u64>) -> Vec<Font> {
+        if let Some(instances) = face_cache::find(&data, face_index, remote_id) {
+            return instances;
+        }
+        let instances = Self::parsed_instances(Arc::clone(&data), face_index, remote_id);
+        if !instances.is_empty() {
+            face_cache::add(data, face_index, remote_id, instances.clone());
+        }
+        instances
+    }
+
+    /// Whether more than `inside` fonts share this one's parsed file: the fonts of one
+    /// face share it, so more than the face has means one is held elsewhere.
+    pub(crate) fn is_held_beyond(&self, inside: usize) -> bool {
+        Arc::strong_count(&self.shared) > inside
+    }
+
+    /// The registrable instances of one face, parsed now, whatever the cache has.
+    pub(crate) fn parsed_instances(
+        data: FontData,
+        face_index: u32,
+        remote_id: Option<u64>,
+    ) -> Vec<Font> {
         let Some((data, face_index)) = unwrapped(data, face_index) else {
             return Vec::new();
         };

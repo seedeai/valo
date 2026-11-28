@@ -8,6 +8,7 @@
 //! above `valo-dl`, so its styles can hold paints.
 
 mod colr;
+mod face_cache;
 mod font;
 mod raster;
 mod sdf;
