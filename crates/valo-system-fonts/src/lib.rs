@@ -7,11 +7,8 @@
 //! [`Font`]s and picks the instance nearest the request with valo's [`match_style`], so
 //! it builds anywhere `valo-text` does, wasm included.
 
-use std::sync::Arc;
-
 pub use valo_fontmgr::{self as fontmgr, Watch};
-
-use valo_fontmgr::{FontData, FontManager, Slant, Style, Typeface};
+use valo_fontmgr::{FontManager, Slant, Style, Typeface};
 use valo_text::{match_style, FaceSet, Font, FontAttrs, FontDemand, FontSource};
 
 /// `SystemFonts` is a [`FontSource`] over the platform's font manager.
@@ -64,7 +61,6 @@ impl SystemFonts {
     /// has no such notion. Registered under a name of the caller's, it stands in for
     /// "the system font".
     pub fn system_family(&mut self, size: f32) -> Vec<Font> {
-        let mut parsed = ParsedFaces::default();
         let mut fonts: Vec<Font> = Vec::new();
         for weight in (100..=900).step_by(100) {
             let attrs = FontAttrs {
@@ -74,11 +70,11 @@ impl SystemFonts {
             let Some(typeface) = self.manager.system_font(size, style_of(attrs)) else {
                 continue;
             };
-            let Some(font) = match_style(parsed.instances_of(&typeface), attrs) else {
+            let Some(font) = match_instance(typeface, attrs) else {
                 continue;
             };
             if !fonts.iter().any(|known| known.attrs() == font.attrs()) {
-                fonts.push(font.clone());
+                fonts.push(font);
             }
         }
         fonts
@@ -106,40 +102,6 @@ impl FontSource for SystemFonts {
             .manager
             .match_character(None, style_of(attrs), &locales, codepoint)?;
         match_instance(typeface, attrs).filter(|font| font.covers(codepoint))
-    }
-}
-
-/// The instances of each face asked for so far, so a face answered again is parsed once:
-/// a platform whose user-interface font is one variable file answers that file for every
-/// weight.
-#[derive(Default)]
-struct ParsedFaces(Vec<ParsedFace>);
-
-struct ParsedFace {
-    data: FontData,
-    index: u32,
-    instances: Vec<Font>,
-}
-
-impl ParsedFaces {
-    /// The instances of `typeface`, parsed the first time its face is asked for: the same
-    /// face is the same data, as a font manager hands out a file it has read, at the same
-    /// index.
-    fn instances_of(&mut self, typeface: &Typeface) -> &[Font] {
-        let (data, index) = (typeface.shared_data(), typeface.index());
-        let known = self
-            .0
-            .iter()
-            .position(|face| face.index == index && Arc::ptr_eq(&face.data, &data));
-        let at = known.unwrap_or_else(|| {
-            self.0.push(ParsedFace {
-                instances: Font::instances_from_data(Arc::clone(&data), index),
-                data,
-                index,
-            });
-            self.0.len() - 1
-        });
-        &self.0[at].instances
     }
 }
 
