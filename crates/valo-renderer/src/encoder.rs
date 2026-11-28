@@ -21,6 +21,17 @@ use crate::pipelines::{CompiledPipelines, PipelineKey};
 pub(crate) struct Encoder<'r> {
     pub host: &'r HostBuffer,
     pub pipelines: &'r CompiledPipelines<'r>,
+    /// Whether a context pass must end with its scissor widened to its whole
+    /// target ([`resolve_clipped_by_scissor`]).
+    pub resolve_clipped_by_scissor: bool,
+}
+
+/// `resolve_clipped_by_scissor` is whether `adapter` resolves a pass's
+/// 4-sample colour with a blit the pass's last scissor still clips: wgpu's
+/// GL backend does (gfx-rs/wgpu#10620), every other backend resolves whole.
+/// Remove once wgpu's GL backend turns the scissor test off for the blit.
+pub(crate) fn resolve_clipped_by_scissor(adapter: &wgpu::AdapterInfo) -> bool {
+    adapter.backend == wgpu::Backend::Gl
 }
 
 /// `EncodeStats` counts what the encoder recorded.
@@ -53,6 +64,11 @@ impl Encoder<'_> {
             };
             for draw in pass.target.draws() {
                 recorder.draw(draw);
+            }
+            if let PassTarget::Context { attachments, .. } = &pass.target {
+                if self.resolve_clipped_by_scissor {
+                    recorder.resolve_whole(&attachments.resolve);
+                }
             }
         }
         stats
@@ -104,6 +120,14 @@ impl DrawRecorder<'_, '_> {
             }
             Geometry::Mesh(mesh) => self.draw_mesh(mesh),
         }
+    }
+
+    /// `resolve_whole` widens the scissor to all of `resolve` before the pass
+    /// ends, where the resolve is clipped by it ([`resolve_clipped_by_scissor`]):
+    /// a pass whose last draw was clipped would resolve only that rectangle.
+    fn resolve_whole(&mut self, resolve: &wgpu::TextureView) {
+        let size = resolve.texture().size();
+        self.use_scissor(Scissor::whole([size.width, size.height]));
     }
 
     fn use_scissor(&mut self, scissor: Scissor) {
