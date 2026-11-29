@@ -155,16 +155,19 @@ impl std::fmt::Debug for Typeface {
 
 /// `FontManager` is the platform's font lookup, in the shape of Skia's `SkFontMgr`.
 ///
-/// Answers are typefaces the caller parses; nothing is shaped or rasterised here. A
-/// manager may read font files lazily and cache them, hence `&mut self`.
-pub trait FontManager: Send {
+/// Answers are typefaces the caller parses; nothing is shaped or rasterised here.
+///
+/// One manager answers every thread at once, as one `SkFontMgr` does in Skia: it is shared
+/// (through an `Arc`, say) rather than locked by its users. A manager that keeps state it
+/// changes while answering, such as the font files it has read, locks that state itself.
+pub trait FontManager: Send + Sync {
     /// `family` returns every face the platform has under `family`; empty for a family
     /// it does not know. Names compare the way the platform compares them.
-    fn family(&mut self, family: &str) -> Vec<Typeface>;
+    fn family(&self, family: &str) -> Vec<Typeface>;
 
     /// `match_family_style` returns the family's face nearest `style`, Skia's
     /// `matchFamilyStyle`.
-    fn match_family_style(&mut self, family: &str, style: Style) -> Option<Typeface> {
+    fn match_family_style(&self, family: &str, style: Style) -> Option<Typeface> {
         nearest(self.family(family), style)
     }
 
@@ -173,7 +176,7 @@ pub trait FontManager: Send {
     /// preferred first), then `family`, then `style`. `None` when nothing installed
     /// covers it.
     fn match_character(
-        &mut self,
+        &self,
         family: Option<&str>,
         style: Style,
         locales: &[&str],
@@ -183,7 +186,7 @@ pub trait FontManager: Send {
     /// `system_font` returns the platform's own user-interface face for text at `size`
     /// (in points) nearest `style`: what a program means by "the system font". `None`
     /// where the platform has no such notion.
-    fn system_font(&mut self, size: f32, style: Style) -> Option<Typeface>;
+    fn system_font(&self, size: f32, style: Style) -> Option<Typeface>;
 
     /// `families` lists the installed family names.
     fn families(&self) -> Vec<String>;
@@ -195,23 +198,22 @@ pub trait FontManager: Send {
     /// `watch` calls `on_change` whenever the installed fonts change, from whichever
     /// thread the platform reports on, for as long as the returned [`Watch`] lives.
     /// `None` where the platform cannot say.
-    fn watch(&mut self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch>;
+    fn watch(&self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch>;
 }
 
 /// A boxed manager is a manager, as std makes a `Box<W: Write + ?Sized>` a writer: what
-/// [`platform`] answers can go wherever a [`FontManager`] is expected, behind a lock shared
-/// by several users among them.
+/// [`platform`] answers can go wherever a [`FontManager`] is expected.
 impl<M: FontManager + ?Sized> FontManager for Box<M> {
-    fn family(&mut self, family: &str) -> Vec<Typeface> {
+    fn family(&self, family: &str) -> Vec<Typeface> {
         (**self).family(family)
     }
 
-    fn match_family_style(&mut self, family: &str, style: Style) -> Option<Typeface> {
+    fn match_family_style(&self, family: &str, style: Style) -> Option<Typeface> {
         (**self).match_family_style(family, style)
     }
 
     fn match_character(
-        &mut self,
+        &self,
         family: Option<&str>,
         style: Style,
         locales: &[&str],
@@ -220,7 +222,7 @@ impl<M: FontManager + ?Sized> FontManager for Box<M> {
         (**self).match_character(family, style, locales, character)
     }
 
-    fn system_font(&mut self, size: f32, style: Style) -> Option<Typeface> {
+    fn system_font(&self, size: f32, style: Style) -> Option<Typeface> {
         (**self).system_font(size, style)
     }
 
@@ -232,7 +234,45 @@ impl<M: FontManager + ?Sized> FontManager for Box<M> {
         (**self).face_count()
     }
 
-    fn watch(&mut self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
+    fn watch(&self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
+        (**self).watch(on_change)
+    }
+}
+
+/// A shared manager is a manager: one `Arc` of [`platform`] can answer several users,
+/// each holding a clone, wherever a [`FontManager`] is expected.
+impl<M: FontManager + ?Sized> FontManager for Arc<M> {
+    fn family(&self, family: &str) -> Vec<Typeface> {
+        (**self).family(family)
+    }
+
+    fn match_family_style(&self, family: &str, style: Style) -> Option<Typeface> {
+        (**self).match_family_style(family, style)
+    }
+
+    fn match_character(
+        &self,
+        family: Option<&str>,
+        style: Style,
+        locales: &[&str],
+        character: char,
+    ) -> Option<Typeface> {
+        (**self).match_character(family, style, locales, character)
+    }
+
+    fn system_font(&self, size: f32, style: Style) -> Option<Typeface> {
+        (**self).system_font(size, style)
+    }
+
+    fn families(&self) -> Vec<String> {
+        (**self).families()
+    }
+
+    fn face_count(&self) -> usize {
+        (**self).face_count()
+    }
+
+    fn watch(&self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
         (**self).watch(on_change)
     }
 }

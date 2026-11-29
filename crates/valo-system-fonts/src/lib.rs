@@ -47,8 +47,8 @@ impl SystemFonts {
     }
 
     /// `manager` is the platform lookup underneath, for questions valo does not ask.
-    pub fn manager(&mut self) -> &mut dyn FontManager {
-        &mut *self.manager
+    pub fn manager(&self) -> &dyn FontManager {
+        &*self.manager
     }
 
     /// `face_count` is how many installed faces the platform reports.

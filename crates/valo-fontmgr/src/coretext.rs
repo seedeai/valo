@@ -46,7 +46,9 @@ const LOOKUP_SIZE: f64 = 12.0;
 /// `CoreText` is the platform's font manager on macOS and iOS.
 ///
 /// Nothing is scanned up front: each answer is one CoreText query, and a font file is
-/// read the first time one of its faces is answered.
+/// read the first time one of its faces is answered. CoreText may be called from any
+/// thread, so one manager answers several threads at once; only its map of read files is
+/// locked, as Skia's CoreText port locks only its typeface cache.
 #[derive(Default)]
 pub struct CoreText {
     files: Files,
@@ -57,7 +59,7 @@ impl CoreText {
         CoreText::default()
     }
 
-    fn typeface_of_descriptor(&mut self, descriptor: &CTFontDescriptor) -> Option<Typeface> {
+    fn typeface_of_descriptor(&self, descriptor: &CTFontDescriptor) -> Option<Typeface> {
         self.typeface(
             &descriptor.font_path()?,
             &descriptor.font_name(),
@@ -66,7 +68,7 @@ impl CoreText {
         )
     }
 
-    fn typeface_of_font(&mut self, font: &CTFont) -> Option<Typeface> {
+    fn typeface_of_font(&self, font: &CTFont) -> Option<Typeface> {
         self.typeface(
             &font.url()?.to_path()?,
             &font.postscript_name(),
@@ -76,7 +78,7 @@ impl CoreText {
     }
 
     fn typeface(
-        &mut self,
+        &self,
         path: &Path,
         postscript_name: &str,
         family: String,
@@ -89,7 +91,7 @@ impl CoreText {
 }
 
 impl FontManager for CoreText {
-    fn family(&mut self, family: &str) -> Vec<Typeface> {
+    fn family(&self, family: &str) -> Vec<Typeface> {
         let Some(descriptors) =
             font_collection::create_for_family(family).and_then(|faces| faces.get_descriptors())
         else {
@@ -102,7 +104,7 @@ impl FontManager for CoreText {
     }
 
     fn match_character(
-        &mut self,
+        &self,
         family: Option<&str>,
         style: Style,
         locales: &[&str],
@@ -144,7 +146,7 @@ impl FontManager for CoreText {
         })
     }
 
-    fn system_font(&mut self, size: f32, style: Style) -> Option<Typeface> {
+    fn system_font(&self, size: f32, style: Style) -> Option<Typeface> {
         let ui_font = font::new_ui_font_for_language(kCTFontSystemFontType, f64::from(size), None);
         let faces = self.family(&ui_font.family_name());
         match nearest(faces, style) {
@@ -170,7 +172,7 @@ impl FontManager for CoreText {
         names.len() as usize
     }
 
-    fn watch(&mut self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
+    fn watch(&self, on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
         Some(Watch::new(Observer::new(on_change)))
     }
 }

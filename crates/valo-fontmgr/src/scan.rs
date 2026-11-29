@@ -3,8 +3,14 @@
 //! fontdb walks the platform's font directories, so this backend knows families, styles
 //! and coverage but nothing the operating system decides: no language preference in
 //! fallback, no user-interface font, no change notification.
+//!
+//! It is Skia's `SkFontMgr_custom_directory`: the index is built when the manager is made
+//! and never changed after, so it answers several threads at once with only its map of
+//! read files locked.
 
-use crate::files;
+use std::sync::Arc;
+
+use crate::files::{self, Files};
 use crate::{FontData, FontManager, Slant, Style, Typeface, Watch, NORMAL_WIDTH};
 
 /// `Scan` is an index of the fonts found under the platform's font directories.
@@ -12,6 +18,7 @@ use crate::{FontData, FontManager, Slant, Style, Typeface, Watch, NORMAL_WIDTH};
 /// Creating it walks those directories and may block, so create it once.
 pub struct Scan {
     database: fontdb::Database,
+    files: Files,
 }
 
 impl Scan {
@@ -19,21 +26,28 @@ impl Scan {
     pub fn load() -> Scan {
         let mut database = fontdb::Database::new();
         database.load_system_fonts();
-        Scan { database }
+        Scan {
+            database,
+            files: Files::default(),
+        }
     }
 
-    fn typeface(&mut self, id: fontdb::ID) -> Option<Typeface> {
-        let (family, style) = {
-            let face = self.database.face(id)?;
-            (face.families.first()?.0.clone(), style_of(face))
-        };
-        // SAFETY (fontdb's mmap contract): the font file must not change while mapped.
-        // Installed fonts are effectively immutable while in use, the assumption every
-        // mmap-based font stack shares; a font uninstalled mid-run degrades glyphs, it
-        // does not race memory we hand out (the map holds the old pages).
-        let (data, index) = unsafe { self.database.make_shared_face_data(id)? };
-        let data: FontData = data;
-        Some(Typeface::new(data, index, family, style))
+    fn typeface(&self, id: fontdb::ID) -> Option<Typeface> {
+        let face = self.database.face(id)?;
+        let family = face.families.first()?.0.clone();
+        let data = self.data(&face.source)?;
+        Some(Typeface::new(data, face.index, family, style_of(face)))
+    }
+
+    /// The bytes of the file a face was found in, each file mapped once and shared by its
+    /// faces.
+    fn data(&self, source: &fontdb::Source) -> Option<FontData> {
+        match source {
+            fontdb::Source::File(path) => self.files.read(path),
+            fontdb::Source::Binary(data) | fontdb::Source::SharedFile(_, data) => {
+                Some(Arc::clone(data))
+            }
+        }
     }
 
     /// Every face, nearest to `style` first, those of `family` before the rest.
@@ -52,7 +66,7 @@ impl Scan {
 }
 
 impl FontManager for Scan {
-    fn family(&mut self, family: &str) -> Vec<Typeface> {
+    fn family(&self, family: &str) -> Vec<Typeface> {
         let ids: Vec<fontdb::ID> = self
             .database
             .faces()
@@ -63,7 +77,7 @@ impl FontManager for Scan {
     }
 
     fn match_character(
-        &mut self,
+        &self,
         family: Option<&str>,
         style: Style,
         _locales: &[&str],
@@ -80,7 +94,7 @@ impl FontManager for Scan {
         None
     }
 
-    fn system_font(&mut self, _size: f32, _style: Style) -> Option<Typeface> {
+    fn system_font(&self, _size: f32, _style: Style) -> Option<Typeface> {
         None
     }
 
@@ -99,7 +113,7 @@ impl FontManager for Scan {
         self.database.len()
     }
 
-    fn watch(&mut self, _on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
+    fn watch(&self, _on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
         None
     }
 }
