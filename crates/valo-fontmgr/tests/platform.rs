@@ -25,7 +25,7 @@ fn manager() -> Option<Box<dyn FontManager>> {
 
 #[test]
 fn a_family_answers_with_every_face_and_their_styles() {
-    let Some(mut manager) = manager() else {
+    let Some(manager) = manager() else {
         return;
     };
     let Some((family, faces)) = STYLED_FAMILIES.iter().find_map(|&family| {
@@ -53,8 +53,38 @@ fn a_family_answers_with_every_face_and_their_styles() {
 }
 
 #[test]
+fn one_manager_answers_two_threads_at_once() {
+    let Some(manager) = manager() else {
+        return;
+    };
+    let Some(&family) = STYLED_FAMILIES
+        .iter()
+        .find(|&&family| !manager.family(family).is_empty())
+    else {
+        eprintln!("SKIP: none of {STYLED_FAMILIES:?} installed");
+        return;
+    };
+    let ask = || {
+        let faces = manager.family(family).len();
+        let covering = manager
+            .match_character(None, Style::default(), &[], 'a')
+            .map(|face| face.family().to_owned());
+        (faces, covering)
+    };
+    let answers: Vec<(usize, Option<String>)> = std::thread::scope(|scope| {
+        let threads = [scope.spawn(ask), scope.spawn(ask)];
+        threads
+            .map(|thread| thread.join().expect("the thread answers"))
+            .into()
+    });
+    let alone = ask();
+    assert!(alone.0 > 0 && alone.1.is_some());
+    assert_eq!(answers, vec![alone.clone(), alone]);
+}
+
+#[test]
 fn a_character_is_covered_in_its_language() {
-    let Some(mut manager) = manager() else {
+    let Some(manager) = manager() else {
         return;
     };
     let Some(face) = manager.match_character(None, Style::default(), &["ja"], '中') else {
@@ -73,7 +103,7 @@ fn a_character_is_covered_in_its_language() {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn the_system_font_is_answered_at_text_and_display_sizes() {
-    let Some(mut manager) = manager() else {
+    let Some(manager) = manager() else {
         return;
     };
     let text = manager
@@ -93,7 +123,7 @@ fn the_system_font_is_answered_at_text_and_display_sizes() {
 #[test]
 fn the_served_tables_are_a_fraction_of_the_file_and_rebuild_a_font() {
     use skrifa::MetadataProvider;
-    let Some(mut manager) = manager() else {
+    let Some(manager) = manager() else {
         return;
     };
     let face = manager

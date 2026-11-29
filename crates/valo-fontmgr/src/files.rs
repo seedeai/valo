@@ -6,7 +6,7 @@ use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use skrifa::raw::FileRef;
@@ -24,25 +24,32 @@ use crate::FontData;
 /// not change while mapped, the assumption every mmap-based font stack shares; a font
 /// uninstalled mid-run degrades glyphs, it does not race memory (the map holds the old
 /// pages).
+///
+/// The map is behind a lock because a manager answers from several threads at once, as
+/// Skia's ports keep their typeface caches behind a mutex (`SkTypeface_Mac::Make`'s
+/// `gTFCacheMutex`, `SkFontMgr_DirectWrite::fTFCacheMutex`). Only finding or adding an
+/// entry holds it; the bytes handed out are shared and need no lock.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct Files {
-    loaded: HashMap<PathBuf, FontData>,
+    loaded: Mutex<HashMap<PathBuf, FontData>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Files {
     /// `read` returns the file's bytes, mapping them on first use; `None` when the file
     /// cannot be opened.
-    pub(crate) fn read(&mut self, path: &Path) -> Option<FontData> {
-        if let Some(data) = self.loaded.get(path) {
+    pub(crate) fn read(&self, path: &Path) -> Option<FontData> {
+        // A panic elsewhere cannot leave the map half-changed: an entry is inserted whole.
+        let mut loaded = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(data) = loaded.get(path) {
             return Some(Arc::clone(data));
         }
         let file = std::fs::File::open(path).ok()?;
         // SAFETY: see the type's note; installed font files are treated as immutable.
         let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
         let data: FontData = Arc::new(map);
-        self.loaded.insert(path.to_path_buf(), Arc::clone(&data));
+        loaded.insert(path.to_path_buf(), Arc::clone(&data));
         Some(data)
     }
 }

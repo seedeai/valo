@@ -27,8 +27,10 @@ const DEFAULT_FAMILY: &str = "sans-serif";
 
 /// `Android` is the platform's font manager on Android.
 ///
-/// The configuration is read once; a font file is read the first time one of its faces is
-/// answered. It builds on every system, since it reads files rather than calling an API,
+/// The configuration is read once and not changed after; a font file is read the first
+/// time one of its faces is answered, under the lock of its map of read files. Skia's
+/// Android port needs no lock because it opens every file when it is made; this one keeps
+/// reading a file on first use instead. It builds on every system, since it reads files rather than calling an API,
 /// so a tool that cross-compiles for Android can read a configuration of its own with
 /// [`from_config`](Android::from_config); on a system that has no such file it knows no
 /// faces.
@@ -131,7 +133,7 @@ impl Android {
     /// The faces of a family as typefaces, one per file rather than one per entry: a
     /// variable file is listed once per weight it can be set to, and those weights are the
     /// file's own to answer, not this manager's to multiply.
-    fn typefaces(&mut self, named: Named) -> Vec<Typeface> {
+    fn typefaces(&self, named: Named) -> Vec<Typeface> {
         let family = &self.families[named.family];
         let name = family.name.clone().unwrap_or_default();
         let mut wanted: Vec<(String, u32, Style)> = Vec::new();
@@ -155,7 +157,7 @@ impl Android {
             .collect()
     }
 
-    fn typeface(&mut self, family: &str, file: &str, index: u32, style: Style) -> Option<Typeface> {
+    fn typeface(&self, family: &str, file: &str, index: u32, style: Style) -> Option<Typeface> {
         let data = self.files.read(&self.dir.join(file))?;
         Some(Typeface::new(data, index, family, style))
     }
@@ -197,7 +199,7 @@ impl Default for Android {
 }
 
 impl FontManager for Android {
-    fn family(&mut self, family: &str) -> Vec<Typeface> {
+    fn family(&self, family: &str) -> Vec<Typeface> {
         match self.named(family) {
             Some(named) => self.typefaces(named),
             None => Vec::new(),
@@ -205,7 +207,7 @@ impl FontManager for Android {
     }
 
     fn match_character(
-        &mut self,
+        &self,
         family: Option<&str>,
         style: Style,
         locales: &[&str],
@@ -231,7 +233,7 @@ impl FontManager for Android {
 
     /// Android's user-interface font is the default family; the platform names no size at
     /// which it changes, as Apple's does.
-    fn system_font(&mut self, _size: f32, style: Style) -> Option<Typeface> {
+    fn system_font(&self, _size: f32, style: Style) -> Option<Typeface> {
         crate::nearest(self.family(DEFAULT_FAMILY), style)
     }
 
@@ -251,7 +253,7 @@ impl FontManager for Android {
     }
 
     /// The platform's fonts are part of the system image and do not change while it runs.
-    fn watch(&mut self, _on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
+    fn watch(&self, _on_change: Box<dyn Fn() + Send + Sync>) -> Option<Watch> {
         None
     }
 }
@@ -539,7 +541,7 @@ mod tests {
 
     #[test]
     fn a_name_is_matched_whatever_its_case_and_an_unknown_one_answers_nothing() {
-        let mut manager = manager();
+        let manager = manager();
         assert!(manager.named("SANS-SERIF").is_some());
         assert!(manager.named("Arial").is_some());
         assert!(manager.named("comic sans").is_none());
